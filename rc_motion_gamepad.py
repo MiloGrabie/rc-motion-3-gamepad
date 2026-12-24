@@ -22,6 +22,7 @@ IMU_PUSH = (0x03, 0x2B)
 DEFAULT_CAL = [(567, 1670, 2217), (689, 1605, 2560), (779, 1688, 2600)]
 OUTER = 0.96            # pleine echelle atteinte un peu avant la butee
 GRIP_PITCH = -14.0      # tangage du capteur dans la prise en main naturelle, en degres
+SETTLE = 0.3            # delai apres le relachement avant de reprendre le centre, en secondes
 PULSE = 0.04            # duree d'un appui de croix par cran de molette
 
 PHOTO, MODE, LOCK, WHEEL_PRESS = 0x08, 0x04, 0x02, 0x10
@@ -92,7 +93,9 @@ class State:
         self.wheel = None
         self.notches = 0            # crans de molette en attente (+/-)
         self.pulse = 0              # cran en cours d'envoi
-        self.press_since = None
+        self.press_since = None     # appui en cours sur l'entree qui recentre
+        self.recenter_key = cfg["recentrer"]
+        self.recentered, self.settle = False, None
         self.pressed = set()        # entrees analogiques qui pressent un bouton
         self.imu_time = None
 
@@ -135,14 +138,29 @@ class State:
             self.notches = max(-10, min(10, self.notches + round(delta / 16)))
         self.wheel = wheel
         self.buttons = bits
-        hold = self.cfg["recentrage"]
-        if not bits & WHEEL_PRESS:
-            self.press_since = None
-        elif self.press_since is None:
-            self.press_since = now
-        elif hold and now - self.press_since >= hold:
+
+    def check_recenter(self, now):
+        """Recentre quand l'entree choisie est maintenue, puis encore juste apres le relachement :
+        la main bouge un peu en relachant."""
+        key = self.cfg["recentrer"]
+        if key != self.recenter_key:        # nouvelle affectation : attendre un nouvel appui
+            self.recenter_key, self.press_since, self.settle = key, math.inf, None
+        if self.settle is not None and now >= self.settle:
+            self.settle = None
             self.recenter()
-            self.press_since = math.inf  # une seule fois par appui
+        level = 0.0 if key == reglages.NONE else self.sources()[key]
+        if level < self.cfg["seuil_bouton"] / 100 - (0.1 if self.press_since is not None else 0.0):
+            if self.recentered:
+                self.settle = now + SETTLE
+            self.press_since, self.recentered = None, False
+            return
+        if self.press_since is None:
+            self.press_since = now
+        # un cran de molette est trop bref pour etre maintenu
+        hold = 0 if key.startswith("cran") else self.cfg["recentrage"]
+        if now - self.press_since >= hold:
+            self.recenter()
+            self.press_since, self.recentered = math.inf, True  # une seule fois par appui
 
     def recenter(self):
         self.roll0, self.pitch0, self.yaw0 = self.roll, self.pitch, self.yaw
@@ -157,7 +175,7 @@ class State:
     def moves(self):
         """Chaque mouvement physique dans [-1, 1], avant courbe."""
         dead = self.cfg["mort_inclinaison"]
-        tilts = (tilt_axis(a, self.cfg["angle_" + n], dead)
+        tilts = (tilt_axis(a, self.cfg[f"max_{n}{'-' if a < 0 else '+'}"], dead)
                  for a, n in zip(self.angles(), MOVES[2:]))
         return dict(zip(MOVES, (self.x, self.y, *tilts)))
 
@@ -289,6 +307,7 @@ def session(pad, st, deadline, link):
                 link.recenter = False
                 st.recenter()
             st.pulse = wheel.step(st, now)
+            st.check_recenter(now)
             v, mask = apply(pad, st)
             if now - shown >= 0.25:
                 link.hz = count / (now - shown)

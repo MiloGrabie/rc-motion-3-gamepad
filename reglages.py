@@ -19,18 +19,24 @@ SOURCES = {
     "lacet-": "LX-", "lacet+": "LX+", "tirer": "RT", "pousser": "LT",
     "photo": "A", "mode": "B", "verrou": "X", "molette": "Y", "cran+": "Haut", "cran-": "Bas",
 }
+# Entrees qui peuvent recentrer l'inclinaison : toutes sauf l'inclinaison elle-meme
+RECENTER = [NONE, *(k for k in SOURCES if not k.startswith(("roulis", "tangage", "lacet")))]
 DEFAULTS = {
     **SOURCES,
-    "angle_roulis": 35, "angle_tangage": 35, "angle_lacet": 35,    # degres pour la pleine echelle
+    "recentrer": "molette",
+    # degres pour la pleine echelle, reglables separement dans chaque sens
+    "max_roulis-": 35, "max_roulis+": 35, "max_tangage-": 35, "max_tangage+": 35,
+    "max_lacet-": 35, "max_lacet+": 35,
     "mort_inclinaison": 3,                                         # degres
     "mort_joystick": 5, "mort_gachette": 5,                        # %
     "seuil_bouton": 50,     # % de course a partir duquel une entree analogique presse un bouton
     "courbe_inclinaison": 0, "courbe_joystick": 0,                 # % (0 = lineaire)
     "montage": 40,          # angle entre le capteur et l'axe de rotation du poignet, degres
-    "recentrage": 1.0,      # secondes d'appui sur la molette, 0 = desactive
+    "recentrage": 1.0,      # secondes d'appui pour recentrer, 0 = immediat
 }
 RANGES = {
-    "angle_roulis": (10, 90), "angle_tangage": (10, 60), "angle_lacet": (10, 120),
+    "max_roulis-": (10, 90), "max_roulis+": (10, 90), "max_tangage-": (10, 60),
+    "max_tangage+": (10, 60), "max_lacet-": (10, 120), "max_lacet+": (10, 120),
     "mort_inclinaison": (0, 9), "mort_joystick": (0, 40), "mort_gachette": (0, 40),
     "seuil_bouton": (20, 90), "courbe_inclinaison": (0, 100), "courbe_joystick": (0, 100),
     "montage": (0, 60), "recentrage": (0, 3),
@@ -40,11 +46,24 @@ RANGES = {
 def valid(key, value):
     if key in SOURCES:
         return value in TARGETS
+    if key == "recentrer":
+        return value in RECENTER
     lo, hi = RANGES[key]
     return isinstance(value, (int, float)) and not isinstance(value, bool) and lo <= value <= hi
 
 
 def migrate(saved):
+    """Convertit un fichier d'une version precedente."""
+    if "recentrer" not in saved and saved.get("recentrage") == 0:   # 0 voulait dire desactive
+        saved = {**saved, "recentrer": NONE, "recentrage": DEFAULTS["recentrage"]}
+    for name in ("roulis", "tangage", "lacet"):     # un seul angle pour les deux sens
+        if "angle_" + name in saved:
+            both = {f"max_{name}{sign}": saved["angle_" + name] for sign in "-+"}
+            saved = {**both, **saved}
+    return migrate_axes(saved)
+
+
+def migrate_axes(saved):
     """Convertit un fichier des versions 0.9.0 et 0.9.1 (un axe entier + inversion par mouvement)."""
     axes = {"joy_x": "LX", "joy_y": "LY", "roulis": "RX", "tangage": "RY", "lacet": "LX"}
     if any(k in saved for k in SOURCES):

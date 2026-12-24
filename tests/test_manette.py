@@ -7,9 +7,9 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
-import cockpit  # noqa: E402
 import duml  # noqa: E402
 import ecran  # noqa: E402
+import manettes  # noqa: E402
 import reglages  # noqa: E402
 from rc_motion_gamepad import (DEFAULT_CAL as C, GET_BUTTONS, State, WheelPulses, curve,  # noqa: E402
                                heading, mount, normalize, outputs, parse_calibration)
@@ -43,15 +43,45 @@ for w in (0x000, 0xFF0, 0xFD0):
 assert s.notches == -3
 wp = WheelPulses()
 assert [wp.step(s, i * 0.05) for i in range(7)] == [-1, 0, -1, 0, -1, 0, 0]
-# recentrage : appui long seulement, et desactivable
-for hold, centered in ((1.0, True), (0, False)):
-    s = State(cfg(recentrage=hold))
-    s.roll, s.pitch, s.yaw, s.yaw0, s.imu_time = 20, 60, 30, 0, 0.0
-    s.feed(buttons(0x10, 0), 1.0)
-    s.feed(buttons(0x10, 0), 1.5)
-    assert s.angles() != (0, 0, 0)
-    s.feed(buttons(0x10, 0), 2.1)
-    assert (s.angles() == (0, 0, 0)) is centered
+# recentrage : entree au choix, appui long, puis reprise apres le relachement
+
+
+def tilted(**changes):
+    st = State(cfg(**changes))
+    st.roll, st.pitch, st.yaw, st.yaw0, st.imu_time = 20, 60, 30, 0, 0.0
+    return st
+
+
+for key, bit in (("molette", 0x10), ("photo", 0x08)):
+    s = tilted(recentrer=key)
+    for t, bits, centered in ((0.0, 0x1A & ~bit, False), (0.9, 0x1A & ~bit, False),
+                              (1.0, bit, False), (1.5, bit, False), (2.1, bit, True)):
+        s.feed(buttons(bits, 0), t)
+        s.check_recenter(t)
+        assert (s.angles() == (0, 0, 0)) is centered, (key, t)
+    s.roll += 3                             # la main bouge en relachant
+    s.feed(buttons(0, 0), 2.5)
+    s.check_recenter(2.5)
+    assert s.angles()[0] == 3
+    s.check_recenter(2.9)
+    assert s.angles() == (0, 0, 0)
+    s.roll += 3                             # ensuite, plus rien ne recentre
+    s.check_recenter(5.0)
+    assert s.angles()[0] == 3
+for changes, field, value, centered in (
+        ({"recentrer": "Aucun"}, "buttons", 0x1E, False),
+        ({"recentrer": "photo", "recentrage": 0}, "buttons", 0x08, True),
+        ({"recentrer": "pousser", "recentrage": 0}, "trigger", 0.9, True),
+        ({"recentrer": "cran+"}, "pulse", 1, True), ({"recentrer": "cran+"}, "pulse", -1, False)):
+    s = tilted(**changes)
+    setattr(s, field, value)
+    s.check_recenter(0.0)
+    s.check_recenter(9.0)
+    assert (s.angles() == (0, 0, 0)) is centered, changes
+s = tilted(recentrage=0)                    # affecter une entree deja pressee ne recentre pas
+s.buttons, s.cfg["recentrer"] = 0x08, "photo"
+s.check_recenter(0.0)
+assert s.angles() != (0, 0, 0)
 assert not s.feed(duml.Frame(6, 10, 0, 0, 3, 0x2B, struct.pack("<4f", *[float("nan")] * 4), b""), 3)
 
 # reglages : affectations, inversions, addition, courbe
@@ -67,18 +97,10 @@ assert (out["LX"], out["RY"], out["LY"], out["RT"], mask) == (0, -0.5, -1, 0, 0x
 s.cfg, s.yaw0, s.yaw, s.imu_time = cfg(), 0, 90, 0.0
 assert outputs(s)[0]["LX"] == 1  # joystick + lacet, borne a 1
 assert curve(1, 100) == 1 and curve(-0.5, 100) == -0.125 and curve(0.5, 0) == 0.5
-# ecran : un geste ne compte que si Windows recoit la bonne commande
-s = State(cfg())
-s.x, s.buttons = -1.0, 0x04
-axes, mask = outputs(s)
-assert ecran.confirmed(axes, mask, s) == {"joy_x-", "mode"}
-assert ecran.confirmed({**axes, "LX": 1.0}, 0, s) == set()
-# n'importe quelle entree vers n'importe quelle sortie, et Windows doit la recevoir
+# n'importe quelle entree vers n'importe quelle sortie
 assert set(ecran.TARGET_LABELS) == set(reglages.TARGETS)
 assert len(set(ecran.TARGET_LABELS.values())) == len(reglages.TARGETS)
 assert {k for k, _ in ecran.GESTURES} == set(reglages.SOURCES)
-assert {k for _, a, b in ecran.ANALOG for k in (a, b)} | dict(ecran.DIGITAL).keys() == set(
-    reglages.SOURCES)
 FULL = {"joy_x": ("x", 1), "joy_y": ("y", 1), "roulis": ("roll", 90), "tangage": ("pitch", 80),
         "lacet": ("yaw", 90)}
 for source in reglages.SOURCES:
@@ -96,11 +118,17 @@ for source in reglages.SOURCES:
         else:
             s.buttons = {"photo": 8, "mode": 4, "verrou": 2, "molette": 16}[source]
         axes, mask = outputs(s)
-        assert ecran.confirmed(axes, mask, s) == (set() if target == "Aucun" else {source})
         active = [k for k, v in axes.items() if v] + [b for b, m in reglages.BUTTONS.items()
                                                       if mask & m]
         assert active == ([] if target == "Aucun" else
                           [target if target in reglages.BUTTONS else target[:2]])
+# un angle maximal par sens
+for name, field in (("roulis", "roll"), ("tangage", "pitch"), ("lacet", "yaw")):
+    s = State(cfg(mort_inclinaison=0, **{f"max_{name}-": 20, f"max_{name}+": 40}))
+    s.imu_time, s.roll0, s.pitch0, s.yaw0 = 0.0, 0, 0, 0
+    for angle, value in ((-20, -1), (-10, -0.5), (20, 0.5), (40, 1)):
+        setattr(s, field, angle)
+        assert abs(s.moves()[name] - value) < 1e-9
 # mouvement regle sur un bouton : seuil, puis relachement un peu plus bas
 s = State(cfg(**{"joy_x+": "A"}))
 states = []
@@ -108,28 +136,51 @@ for s.x in (0.45, 0.55, 0.45, 0.35, 0.45):
     states.append(outputs(s)[1])
 assert states == [0, 0x1000, 0x1000, 0, 0]
 
-# instruments : incliner a droite releve l'horizon a droite, monter agrandit le ciel
-panel = cockpit.background(240, 240, [(0, 0, 239, 239)], [(120, 120)])
-horizon = cockpit.Horizon(panel, (120, 120))
-
-
-def sky(img, x, y):
-    red, _, blue = img.getpixel((x, y))
-    return blue > red
-
-
-assert sky(horizon.render(0, 0), 40, 95) and not sky(horizon.render(0, 0), 40, 130)
-banked = horizon.render(30, 0)
-assert sky(banked, 40, 130) and not sky(banked, 184, 95)
-assert sky(horizon.render(0, 20), 40, 130) and not sky(horizon.render(0, -20), 40, 95)
+# dessins : chaque sortie Xbox est cliquable, et une seule fois
+xbox = manettes.Xbox(456, 372)
+assert xbox.hit(1, 1) is None
+for target in reglages.TARGETS[1:]:
+    assert xbox.hit(*xbox.center(target)) == target
+idle = dict.fromkeys(("LX", "LY", "RX", "RY", "LT", "RT"), 0.0)
+rest = xbox.render(idle, 0).tobytes()
+for name in idle:                       # chaque sortie change le dessin
+    assert xbox.render({**idle, name: 1.0}, 0).tobytes() != rest
+for bit in reglages.BUTTONS.values():
+    assert xbox.render(idle, bit).tobytes() != rest
+# RC Motion 3 en 3D : sens des rotations (x avant, y droite, z bas)
+turn = manettes.attitude
+assert turn(0, 0, 90)[1][0] > 0.99      # lacet + : l'avant va a droite
+assert turn(0, 90, 0)[2][0] < -0.99     # tangage + : l'avant monte
+assert turn(90, 0, 0)[1][2] < -0.99     # roulis + : le haut (-z) va a droite
+dji, pose = manettes.Dji(200, 200, 12), dict.fromkeys(("x", "y", "trigger", "wheel"), 0.0)
+rest = dji.render((0, 0, 0), pose).tobytes()
+for part in dji.parts:                  # au repos, coque et joystick sont centres et droits
+    if part.color == manettes.BODY or part.name == "stick":
+        xs = [dji.project((x - dji.middle[0], y, dji.middle[1] - z))[0]
+              for x, y, z in manettes.rest_pose(part.verts)]
+        assert abs(min(xs) + max(xs) - dji.size[0]) < 1
+for _, circle, arc, _ in dji.rings(0, 0, 0, ((35, 35),) * 3):     # cercles dans l'axe aussi
+    xs = [p[0] for p in circle]
+    assert abs(min(xs) + max(xs) - dji.size[0]) < 1 and abs(arc[-1][0] - dji.size[0] / 2) < 1
+for change in ({"x": 1.0}, {"y": 1.0}, {"trigger": -1.0}, {"wheel": 8.0}):
+    assert dji.render((0, 0, 0), {**pose, **change}).tobytes() != rest
+for name in ("photo", "mode", "verrou", "molette"):
+    assert dji.render((0, 0, 0), pose, {name}).tobytes() != rest
+# detection : une entree deja a fond au depart ne compte pas avant d'etre revenue au repos
+det = ecran.Detector()
+assert det.feed({"tirer": 1.0, "photo": 0.0}) is None
+assert det.feed({"tirer": 1.0, "photo": 0.0}) is None
+assert det.feed({"tirer": 1.0, "photo": 1.0}) == "photo"
+assert det.feed({"tirer": 0.1, "photo": 0.0}) is None
+assert det.feed({"tirer": 0.95, "photo": 0.0}) == "tirer"
 
 # fichier : aller-retour, valeurs invalides et fichier abime ignores
 with tempfile.TemporaryDirectory() as d:
     f = os.path.join(d, "r.json")
-    reglages.save(cfg(angle_lacet=50, photo="Guide"), f)
-    assert reglages.load(f) == cfg(angle_lacet=50, photo="Guide")
+    reglages.save(cfg(**{"max_lacet-": 50}, photo="Guide"), f)
+    assert reglages.load(f) == cfg(**{"max_lacet-": 50}, photo="Guide")
     with open(f, "w") as fh:
-        json.dump({"angle_lacet": 5000, "photo": "??", "mode": 1, "x": 1,
+        json.dump({"max_lacet+": 5000, "photo": "??", "mode": 1, "x": 1,
                    "montage": 20}, fh)
     assert reglages.load(f) == cfg(montage=20)
     with open(f, "w") as fh:
@@ -141,6 +192,14 @@ with tempfile.TemporaryDirectory() as d:
     assert reglages.load(f) == cfg(**{"joy_y-": "RY+", "joy_y+": "RY-", "lacet-": "Aucun",
                                       "lacet+": "Aucun", "tirer": "LY+", "mode": "Aucun",
                                       "cran-": "LB"})
+    for old, new in (({"recentrage": 0}, cfg(recentrer="Aucun")),      # 0 voulait dire desactive
+                     ({"recentrage": 0, "recentrer": "mode"}, cfg(recentrage=0, recentrer="mode")),
+                     ({"angle_lacet": 60, "max_lacet+": 80},
+                      cfg(**{"max_lacet-": 60, "max_lacet+": 80})),
+                     ({"recentrer": "roulis+"}, cfg())):
+        with open(f, "w") as fh:
+            json.dump(old, fh)
+        assert reglages.load(f) == new
 assert all(reglages.valid(k, v) for k, v in reglages.DEFAULTS.items())
 
 

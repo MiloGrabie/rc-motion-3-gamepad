@@ -37,8 +37,7 @@ Les deux pilotes installés :
 ## Utilisation
 
 Lancer le programme et le laisser ouvert : la manette virtuelle existe tant qu'il tourne. La RC
-Motion 3 peut être branchée avant ou après, la connexion est automatique. L'option *Lancer au
-démarrage de Windows* des réglages évite d'avoir à y penser.
+Motion 3 peut être branchée avant ou après, la connexion est automatique.
 
 | RC Motion 3 | Par défaut |
 |---|---|
@@ -49,9 +48,23 @@ démarrage de Windows* des réglages évite d'avoir à y penser.
 | Photo-vidéo, mode, verrouillage, appui molette | A, B, X, Y |
 | Molette | Croix haut / bas |
 
-Dans l'onglet *Réglages*, chaque direction de chaque entrée (joystick, roulis, tangage, lacet,
-gâchette) et chaque bouton peut commander n'importe quelle sortie Xbox : stick, gâchette ou bouton. **Appui d'une seconde sur la molette : recentre
-l'inclinaison** dans la position actuelle.
+L'écran montre la RC Motion 3 en 3D, avec un cercle de couleur par axe de rotation, et
+la manette Xbox telle que Windows la voit. **Pour changer une affectation** : cliquer sur un bouton,
+une gâchette ou une direction de stick de la manette Xbox, puis choisir l'entrée en bas de la
+fenêtre, ou cliquer sur *Détecter* et faire le geste.
+
+Chaque direction de chaque entrée (joystick, roulis, tangage, lacet, gâchette) et chaque bouton peut
+commander n'importe quelle sortie Xbox : stick, gâchette ou bouton.
+
+**Angles maximaux** : sous les deux manettes, une barre par axe fixe l'angle qui pousse la sortie à
+fond, séparément dans chaque sens. Glisser le curseur, ou tourner la molette de la souris : le réglage
+avance de 5° en 5°.
+
+**Appui d'une seconde sur la molette : recentre l'inclinaison** dans la position actuelle. L'entrée se
+change en cliquant sur *Recentrer* à côté de la manette 3D.
+
+Les valeurs plus rares (zones mortes, courbes, durée d'appui) se modifient dans `reglages.json`,
+programme fermé.
 
 ## Depuis les sources
 

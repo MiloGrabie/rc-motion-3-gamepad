@@ -13,15 +13,18 @@ import tkinter as tk
 import winreg
 from tkinter import messagebox, ttk
 
+from PIL import ImageTk
+
+import cockpit as ck
 import pilotes
 import reglages
 
 APP = "RC Motion 3"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
-BG, PANEL, LINE, TEXT, DIM = "#14171c", "#1e232b", "#3a424f", "#e8ebf0", "#8f99a8"
-ON, OK, BAD = "#3ea6ff", "#3ecf7a", "#ff6b5e"
-FONT = "Segoe UI"
+BG, PANEL, LINE, TEXT, DIM = ck.PANEL, ck.PLATE, ck.EDGE, ck.WHITE, ck.DIM
+FACE, ON, OK, BAD = ck.FACE, ck.AMBER, ck.GREEN, ck.RED
+FONT = ck.FONT
 
 AXIS_LABELS = {"Aucun": "Aucun", "LX": "Stick gauche ↔", "LY": "Stick gauche ↕",
                "RX": "Stick droit ↔", "RY": "Stick droit ↕"}
@@ -124,105 +127,133 @@ def install_drivers(names):
 
 
 class Monitor(tk.Canvas):
-    """Onglet Contrôle."""
+    """Onglet Contrôle : tableau de bord. Les éléments mobiles portent le tag "live"."""
 
     W, H = 980, 570
+    HORIZON, COMPASS = (160, 150), (460, 150)
+    LAMPS = ("A", "B", "X", "Y", "LB", "RB", "L3", "R3", "Back", "Start",
+             "Haut", "Bas", "Gauche", "Droite")
 
     def __init__(self, parent, cfg):
         super().__init__(parent, width=self.W, height=self.H, bg=BG, highlightthickness=0)
         self.cfg, self.done = cfg, set()
+        plates = [(20, 14, 300, 292), (320, 14, 600, 292), (20, 304, 600, 556),
+                  (620, 14, 960, 556)]
+        panel = ck.background(self.W, self.H, plates, (self.HORIZON, self.COMPASS))
+        self.fixed = ImageTk.PhotoImage(panel)
+        self.create_image(0, 0, image=self.fixed, anchor="nw")
+        self.horizon = ck.Horizon(panel, self.HORIZON)
+        self.compass = ck.Compass(panel, self.COMPASS)
+        self.shown, self.photos = [None, None], []
+        for center, img in ((self.HORIZON, self.horizon.render(0, 0, False)),
+                            (self.COMPASS, self.compass.render(0, 35, False))):
+            photo = ImageTk.PhotoImage(img)
+            self.photos.append(photo)
+            self.create_image(*center, image=photo)
+        self.knob = ImageTk.PhotoImage(ck.knob())
+        for x in (32, 312):
+            self.stick_frame(x)
+        for x, name in ((206, "LT"), (258, "RT")):
+            self.tape_frame(x, name)
 
-    def text(self, x, y, s, size=11, color=TEXT, anchor="w", bold=False):
-        self.create_text(x, y, text=s, fill=color, anchor=anchor,
-                         font=(FONT, size, "bold" if bold else "normal"))
+    def text(self, x, y, s, size=11, color=TEXT, anchor="w", tag="live"):
+        self.create_text(x, y, text=s, fill=color, anchor=anchor, font=(FONT, size), tags=tag)
 
-    def panel(self, x0, y0, x1, y1, title):
-        self.create_rectangle(x0, y0, x1, y1, fill=PANEL, outline="")
-        self.text(x0 + 16, y0 + 20, title, 12, bold=True)
+    def stick_frame(self, x):
+        y, n = 338, 160
+        self.create_rectangle(x, y, x + n, y + n, fill=FACE, outline=LINE)
+        self.create_line(x + n / 2, y, x + n / 2, y + n, fill=LINE)
+        self.create_line(x, y + n / 2, x + n, y + n / 2, fill=LINE)
+        for i in range(1, 8):  # graduations tous les 25 %
+            p = i * n / 8
+            self.create_line(x + p, y + n / 2 - 3, x + p, y + n / 2 + 4, fill=DIM)
+            self.create_line(x + n / 2 - 3, y + p, x + n / 2 + 4, y + p, fill=DIM)
+
+    def tape_frame(self, x, name):
+        self.text(x + 11, 322, name, 11, DIM, "center", "fixed")
+        self.create_rectangle(x, 338, x + 22, 498, fill=FACE, outline=LINE)
+        for i in range(5):
+            y = 498 - i * 40
+            self.create_line(x + 22, y, x + (30 if i % 2 == 0 else 27), y, fill=DIM)
 
     def stick(self, x0, title, x, y, axes):
-        self.panel(x0, 14, x0 + 280, 286, title)
-        cx, cy, r = x0 + 140, 136, 78
-        self.create_oval(cx - r, cy - r, cx + r, cy + r, outline=LINE, width=2)
-        self.create_line(cx - r, cy, cx + r, cy, fill=LINE)
-        self.create_line(cx, cy - r, cx, cy + r, fill=LINE)
-        px, py = cx + x * r * 0.85, cy - y * r * 0.85
-        self.create_line(cx, cy, px, py, fill=ON, width=2)
-        self.create_oval(px - 12, py - 12, px + 12, py + 12, fill=ON, outline="")
-        self.text(cx, 234, f"X {x:+.2f}   Y {y:+.2f}", 11, DIM, "center")
-        parts = []
-        for axis, arrow in zip(axes, "↔↕"):
-            src = [SHORT[n] for n in MOVE_LABELS if self.cfg["axe_" + n] == axis]
+        n = 160
+        self.text(x0 + n / 2, 322, title, 11, DIM, "center")
+        self.create_image(x0 + n / 2 + x * (n / 2 - 9), 338 + n / 2 - y * (n / 2 - 9),
+                          image=self.knob, tags="live")
+        self.text(x0, 512, f"X {x:+.2f}", 10)
+        self.text(x0 + n, 512, f"Y {y:+.2f}", 10, anchor="e")
+        for i, (axis, arrow) in enumerate(zip(axes, "↔↕")):
+            src = [SHORT[m] for m in MOVE_LABELS if self.cfg["axe_" + m] == axis]
             src += [s for k, s in (("gachette_tiree", "gâch. tirée"),
                                    ("gachette_poussee", "gâch. poussée"))
                     if self.cfg[k][:2] == axis]
-            parts.append(f"{arrow} {' + '.join(src) or 'rien'}")
-        for i, s in enumerate(parts):
-            self.text(cx, 254 + i * 18, s, 9, DIM, "center")
+            self.text(x0 + n / 2, 528 + i * 14, f"{arrow} {' + '.join(src) or 'rien'}"[:30], 8,
+                      DIM, "center")
 
-    def bar(self, x, y, w, value, label):
-        self.text(x, y, label, 11)
-        self.text(x + w, y, f"{value:.0%}", 11, DIM, "e")
-        self.create_rectangle(x, y + 13, x + w, y + 25, fill=BG, outline=LINE)
+    def tape(self, x, value):
+        y = 497 - value * 158
         if value > 0:
-            self.create_rectangle(x, y + 13, x + w * value, y + 25, fill=ON, outline="")
+            self.create_rectangle(x + 1, y, x + 22, 498, fill=OK, outline="", tags="live")
+        self.create_line(x + 1, y, x + 22, y, fill=TEXT, width=2, tags="live")
+        self.text(x + 11, 512, f"{value * 100:.0f}", 10, anchor="center")
 
-    def gauge(self, x, y, w, angle, value, label):
-        self.text(x, y, label, 11)
-        self.text(x + w, y, f"{round(angle):+d}°" if round(angle) else "0°", 11, DIM, "e")
-        mid = x + w / 2
-        self.create_rectangle(x, y + 14, x + w, y + 30, fill=BG, outline=LINE)
-        self.create_rectangle(mid, y + 14, mid + value * w / 2, y + 30, fill=ON, outline="")
-        self.create_line(mid, y + 10, mid, y + 34, fill=DIM)
+    def lamp(self, x, y, on, label):
+        self.create_rectangle(x, y, x + 52, y + 26, fill=OK if on else FACE,
+                              outline=OK if on else LINE, tags="live")
+        self.text(x + 26, y + 13, label, 10, FACE if on else DIM, "center")
 
-    def lamp(self, cx, cy, on, label, wide=False):
-        w, r = (22 if wide else 15), 15
-        self.create_oval(cx - w, cy - r, cx + w, cy + r, fill=ON if on else BG,
-                         outline=ON if on else LINE, width=2)
-        self.text(cx, cy, label, 9 if wide else 12, BG if on else TEXT, "center", True)
+    def instruments(self, st):
+        """Ne redessine un instrument que si son angle a bougé visiblement."""
+        roll, pitch, yaw = st.angles() if st else (0.0, 0.0, 0.0)
+        active, limit = bool(st and st.imu_time), self.cfg["angle_lacet"]
+        wanted = [(round(roll * 4), round(pitch * 4), active), (round(yaw * 4), limit, active)]
+        if wanted[0] != self.shown[0]:
+            self.photos[0].paste(self.horizon.render(roll, pitch, active))
+        if wanted[1] != self.shown[1]:
+            self.photos[1].paste(self.compass.render(yaw, limit, active))
+        self.shown = wanted
+        for (cx, _), left, right in ((self.HORIZON, ("ROULIS", roll), ("TANGAGE", pitch)),
+                                     (self.COMPASS, ("LACET", yaw), None)):
+            for item, x, anchor in ((left, cx - 108, "w"), (right, cx + 108, "e")):
+                if item:
+                    value = f"{round(item[1]):+d}°" if round(item[1]) else "0°"
+                    self.text(x, 279, f"{item[0]} {value}", 9, TEXT if active else DIM, anchor)
+        if st and not active:
+            for cx, cy in (self.HORIZON, self.COMPASS):
+                self.text(cx, cy + 46, "INCLINAISON ABSENTE", 10, BAD, "center")
 
-    def draw(self, x, st):
+    def check(self, x, st):
         if x and st:
             self.done |= confirmed(*x, st)
-        self.delete("all")
+
+    def draw(self, x, st):
+        self.delete("live")
         axes, mask = x or (dict.fromkeys(("LX", "LY", "RX", "RY", "LT", "RT"), 0.0), 0)
-        self.stick(20, "Stick gauche", axes["LX"], axes["LY"], ("LX", "LY"))
-        self.stick(320, "Stick droit", axes["RX"], axes["RY"], ("RX", "RY"))
-
-        self.panel(20, 302, 300, 556, "Mouvements mesurés")
-        if st and not st.imu_time:
-            self.text(284, 322, "absents", 11, BAD, "e")
-        angles = st.angles() if st else (0.0,) * 3
-        moves = st.moves() if st else dict.fromkeys(MOVE_LABELS, 0.0)
-        for i, (name, label) in enumerate((("roulis", "Roulis"), ("tangage", "Tangage"),
-                                           ("lacet", "Lacet"))):
-            self.gauge(40, 362 + i * 62, 240, angles[i], moves[name], label)
-
-        self.panel(320, 302, 600, 556, "Gâchettes et boutons")
-        self.bar(340, 350, 110, axes["LT"], "LT")
-        self.bar(470, 350, 110, axes["RT"], "RT")
-        b = reglages.BUTTONS
-        for i, n in enumerate("ABXY"):
-            self.lamp(362 + i * 40, 410, mask & b[n], n)
-        for i, n in enumerate(("LB", "RB", "L3", "R3")):
-            self.lamp(368 + i * 54, 452, mask & b[n], n, True)
-        for i, n in enumerate(("Back", "Start")):
-            self.lamp(368 + i * 54, 494, mask & b[n], n, True)
-        for i, (n, arrow) in enumerate((("Haut", "▲"), ("Bas", "▼"), ("Gauche", "◀"),
-                                        ("Droite", "▶"))):
-            self.lamp(362 + i * 40, 534, mask & b[n], arrow)
+        self.instruments(st)
+        self.stick(32, "STICK GAUCHE", axes["LX"], axes["LY"], ("LX", "LY"))
+        self.stick(312, "STICK DROIT", axes["RX"], axes["RY"], ("RX", "RY"))
+        self.tape(206, axes["LT"])
+        self.tape(258, axes["RT"])
+        arrows = {"Haut": "▲", "Bas": "▼", "Gauche": "◀", "Droite": "▶"}
+        for i, name in enumerate(self.LAMPS):
+            self.lamp(482 + i % 2 * 56, 326 + i // 2 * 31, mask & reglages.BUTTONS[name],
+                      arrows.get(name, name.upper()))
 
         used = [g for g in GESTURES if self.cfg[g[2]] != "Aucun"]
         count = sum(g[0] in self.done for g in used)
-        self.panel(620, 14, 960, 556, f"À vérifier : {count} / {len(used)}")
+        self.text(644, 36, "CHECKLIST", 13)
+        self.text(936, 36, f"{count} / {len(used)}", 13, OK if count == len(used) else ON, "e")
+        self.create_line(644, 54, 936, 54, fill=LINE, tags="live")
         for i, (key, label, setting) in enumerate(GESTURES):
-            y, value = 62 + i * 27, self.cfg[setting]
+            y, value = 74 + i * 26, self.cfg[setting]
             unused, ok = value == "Aucun", key in self.done
             color = LINE if unused else TEXT if ok else DIM
-            self.text(640, y, "–" if unused else "✔" if ok else "○", 13, OK if ok else color)
+            self.create_rectangle(644, y - 6, 656, y + 6, fill=OK if ok and not unused else FACE,
+                                  outline=OK if ok and not unused else LINE, tags="live")
             self.text(668, y, label, 11, color)
-            short = value.replace("+", "").replace("-", "")
-            self.text(944, y, "non utilisé" if unused else short, 10, color, "e")
+            self.text(936, y, "non utilisé" if unused else value.rstrip("+-").upper(), 10, color,
+                      "e")
 
 
 class Settings(tk.Frame):
@@ -290,7 +321,7 @@ class Settings(tk.Frame):
 
     def checkbox(self, box, text, var, command):
         return tk.Checkbutton(box, text=text, variable=var, command=command, bg=PANEL, fg=TEXT,
-                              selectcolor=BG, activebackground=PANEL, activeforeground=TEXT,
+                              selectcolor=FACE, activebackground=PANEL, activeforeground=TEXT,
                               font=(FONT, 10), bd=0, highlightthickness=0)
 
     def combo(self, box, key, names, row):
@@ -325,7 +356,7 @@ class Settings(tk.Frame):
             show()
 
         w = tk.Scale(box, from_=lo, to=hi, resolution=step, orient="horizontal", showvalue=False,
-                     length=140, bg=ON, troughcolor=BG, activebackground=ON, bd=0,
+                     length=140, bg=ON, troughcolor=FACE, activebackground=ON, bd=0,
                      highlightthickness=0, sliderrelief="flat", width=12, sliderlength=16)
         w.grid(row=row, column=1, padx=8, pady=3)
         self.refresh(lambda: (w.set(self.cfg[key]), show()))
@@ -371,6 +402,7 @@ class App:
         self.root, self.rc, self.pad = root, rc, pad
         self.cfg, self.link = reglages.load(), rc.Link()
         self.xinput, self.index = ctypes.windll.xinput1_4, None
+        self.frame = 0
         root.title(APP)
         root.configure(bg=BG)
         root.resizable(False, False)
@@ -416,11 +448,11 @@ class App:
         s.map("TNotebook.Tab", background=[("selected", PANEL)], foreground=[("selected", TEXT)],
               padding=[("selected", (18, 7))], lightcolor=[("selected", PANEL)],
               expand=[("selected", (0, 0, 0, 0))])
-        s.configure("TCombobox", fieldbackground=BG, background=LINE, foreground=TEXT,
-                    arrowcolor=TEXT, bordercolor=LINE, lightcolor=BG, darkcolor=BG)
-        s.map("TCombobox", fieldbackground=[("readonly", BG)], foreground=[("readonly", TEXT)],
-              selectbackground=[("readonly", BG)], selectforeground=[("readonly", TEXT)])
-        for opt, color in (("background", BG), ("foreground", TEXT),
+        s.configure("TCombobox", fieldbackground=FACE, background=LINE, foreground=TEXT,
+                    arrowcolor=TEXT, bordercolor=LINE, lightcolor=FACE, darkcolor=FACE)
+        s.map("TCombobox", fieldbackground=[("readonly", FACE)], foreground=[("readonly", TEXT)],
+              selectbackground=[("readonly", FACE)], selectforeground=[("readonly", TEXT)])
+        for opt, color in (("background", FACE), ("foreground", TEXT),
                            ("selectBackground", ON), ("selectForeground", BG)):
             self.root.option_add(f"*TCombobox*Listbox.{opt}", color)
 
@@ -474,7 +506,9 @@ class App:
                 self.driver_button.pack(side="right", padx=(8, 0))
             else:
                 self.driver_button.pack_forget()
-        if self.root.state() == "normal":
+        self.monitor.check(x, st)
+        self.frame ^= 1  # lecture a 60 Hz, dessin a 30
+        if self.frame and self.root.state() == "normal":
             self.monitor.draw(x, st)
         self.next_tick = self.root.after(16, self.tick)
 
@@ -486,8 +520,12 @@ def main():
     ap.add_argument("--reduit", action="store_true")
     ap.add_argument("--secondes", type=float, default=math.inf)
     args = ap.parse_args()
+    # icone propre dans la barre des taches, meme lance par python.exe
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("MiloGrabie.RCMotion3")
     root = tk.Tk()
     root.withdraw()
+    folder = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    root.iconbitmap(default=os.path.join(folder, "icone.ico"))
     root.tk.call("tk", "scaling", 96 / 72)  # meme mise en page quel que soit l'affichage
     # vgamepad echoue des l'import sans ViGEmBus : l'installer d'abord
     names = pilotes.missing()

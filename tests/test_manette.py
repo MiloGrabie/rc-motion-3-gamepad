@@ -7,6 +7,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
+import cockpit  # noqa: E402
 import duml  # noqa: E402
 import ecran  # noqa: E402
 import reglages  # noqa: E402
@@ -74,6 +75,21 @@ assert ecran.confirmed(axes, mask, s) == {"joy_x-", "mode"}
 assert ecran.confirmed({**axes, "LX": 1.0}, 0, s) == set()
 assert all(set(names) == set(reglages.choices(k)) for names, k in
            ((ecran.AXIS_LABELS, "axe_lacet"), (ecran.TRIGGER_LABELS, "gachette_tiree")))
+
+# instruments : incliner a droite releve l'horizon a droite, monter agrandit le ciel
+panel = cockpit.background(240, 240, [(0, 0, 239, 239)], [(120, 120)])
+horizon = cockpit.Horizon(panel, (120, 120))
+
+
+def sky(img, x, y):
+    red, _, blue = img.getpixel((x, y))
+    return blue > red
+
+
+assert sky(horizon.render(0, 0), 40, 95) and not sky(horizon.render(0, 0), 40, 130)
+banked = horizon.render(30, 0)
+assert sky(banked, 40, 130) and not sky(banked, 184, 95)
+assert sky(horizon.render(0, 20), 40, 130) and not sky(horizon.render(0, -20), 40, 95)
 
 # fichier : aller-retour, valeurs invalides et fichier abime ignores
 with tempfile.TemporaryDirectory() as d:

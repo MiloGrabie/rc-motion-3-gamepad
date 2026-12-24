@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="RC Motion 3">
+  <defs>
+    <clipPath id="cadran"><circle cx="128" cy="128" r="98"/></clipPath>
+  </defs>
+  <rect x="4" y="4" width="248" height="248" rx="52" fill="#1e2124"/>
+  <circle cx="128" cy="128" r="110" fill="#4a5057"/>
+  <circle cx="128" cy="128" r="102" fill="#0c0d0f"/>
+  <!-- horizon incliné -->
+  <g clip-path="url(#cadran)">
+    <g transform="rotate(-18 128 128)">
+      <rect x="-40" y="-40" width="336" height="168" fill="#3d78a6"/>
+      <rect x="-40" y="128" width="336" height="168" fill="#6b4c31"/>
+      <rect x="-40" y="124" width="336" height="8" fill="#ebe9e3"/>
+      <rect x="100" y="82" width="56" height="7" rx="3" fill="#ebe9e3"/>
+      <rect x="100" y="167" width="56" height="7" rx="3" fill="#ebe9e3"/>
+    </g>
+  </g>
+  <!-- maquette fixe -->
+  <g fill="none" stroke="#0c0d0f" stroke-width="26" stroke-linecap="round" stroke-linejoin="round" opacity=".55">
+    <path d="M52 128H96V146M204 128H160V146"/>
+  </g>
+  <g fill="none" stroke="#f0a93c" stroke-width="15" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M52 128H96V146M204 128H160V146"/>
+  </g>
+  <circle cx="128" cy="128" r="11" fill="#f0a93c"/>
+</svg>

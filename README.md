@@ -1,3 +1,5 @@
+<img src="icone.svg" width="96" alt="">
+
 # RC Motion 3 → manette Xbox pour Windows
 
 Utilise la **DJI RC Motion 3** comme une manette Xbox 360 sur PC : inclinaison (roulis, tangage,

@@ -25,7 +25,7 @@ GRIP_PITCH = -14.0      # tangage du capteur dans la prise en main naturelle, en
 PULSE = 0.04            # duree d'un appui de croix par cran de molette
 
 PHOTO, MODE, LOCK, WHEEL_PRESS = 0x08, 0x04, 0x02, 0x10
-BUTTONS = {PHOTO: "btn_photo", MODE: "btn_mode", LOCK: "btn_verrou", WHEEL_PRESS: "btn_molette"}
+BUTTONS = {"photo": PHOTO, "mode": MODE, "verrou": LOCK, "molette": WHEEL_PRESS}
 MOVES = ("joy_x", "joy_y", "roulis", "tangage", "lacet")
 
 
@@ -93,6 +93,7 @@ class State:
         self.notches = 0            # crans de molette en attente (+/-)
         self.pulse = 0              # cran en cours d'envoi
         self.press_since = None
+        self.pressed = set()        # entrees analogiques qui pressent un bouton
         self.imu_time = None
 
     def feed(self, f, now):
@@ -154,33 +155,42 @@ class State:
                 wrap180(self.yaw - self.yaw0))
 
     def moves(self):
-        """Chaque mouvement physique dans [-1, 1], avant inversion et courbe."""
+        """Chaque mouvement physique dans [-1, 1], avant courbe."""
         dead = self.cfg["mort_inclinaison"]
         tilts = (tilt_axis(a, self.cfg["angle_" + n], dead)
                  for a, n in zip(self.angles(), MOVES[2:]))
         return dict(zip(MOVES, (self.x, self.y, *tilts)))
 
+    def sources(self, curved=False):
+        """Chaque entree reglable (cles de reglages.SOURCES), de 0 a 1."""
+        out = {}
+        for name, v in self.moves().items():
+            if curved:
+                kind = "joystick" if name.startswith("joy") else "inclinaison"
+                v = curve(v, self.cfg["courbe_" + kind])
+            out[name + "-"], out[name + "+"] = max(0.0, -v), max(0.0, v)
+        out["tirer"], out["pousser"] = max(0.0, -self.trigger), max(0.0, self.trigger)
+        out.update({key: float(bool(self.buttons & bit)) for key, bit in BUTTONS.items()})
+        out["cran+"], out["cran-"] = float(self.pulse > 0), float(self.pulse < 0)
+        return out
+
 
 def outputs(st):
     """Etat Xbox a envoyer : ({LX, LY, RX, RY, LT, RT}, masque des boutons)."""
-    cfg, out = st.cfg, dict.fromkeys(("LX", "LY", "RX", "RY", "LT", "RT"), 0.0)
-    for name, v in st.moves().items():
-        target = cfg["axe_" + name]
-        if target != "Aucun":
-            v = curve(v, cfg["courbe_joystick" if name.startswith("joy") else "courbe_inclinaison"])
-            out[target] += -v if cfg["inv_" + name] else v
-    for key, v in (("gachette_tiree", -st.trigger), ("gachette_poussee", st.trigger)):
-        target = cfg[key]
-        if v > 0 and target != "Aucun":
+    out, mask = dict.fromkeys(("LX", "LY", "RX", "RY", "LT", "RT"), 0.0), 0
+    threshold = st.cfg["seuil_bouton"] / 100
+    for key, v in st.sources(curved=True).items():
+        target = st.cfg[key]
+        if target in reglages.BUTTONS:
+            # relachement un peu plus bas que l'appui, pour ne pas trembler au seuil
+            if v >= threshold - (0.1 if key in st.pressed else 0.0):
+                st.pressed.add(key)
+                mask |= reglages.BUTTONS[target]
+            else:
+                st.pressed.discard(key)
+        elif target != reglages.NONE:
             out[target[:2]] += -v if target.endswith("-") else v
-    out = {k: max(-1.0, min(1.0, v)) for k, v in out.items()}
-    names = [cfg[key] for bit, key in BUTTONS.items() if st.buttons & bit]
-    if st.pulse:
-        names.append(cfg["molette_haut" if st.pulse > 0 else "molette_bas"])
-    mask = 0
-    for n in names:
-        mask |= reglages.BUTTONS[n]
-    return out, mask
+    return {k: max(-1.0, min(1.0, v)) for k, v in out.items()}, mask
 
 
 class WheelPulses:

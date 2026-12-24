@@ -26,63 +26,64 @@ BG, PANEL, LINE, TEXT, DIM = ck.PANEL, ck.PLATE, ck.EDGE, ck.WHITE, ck.DIM
 FACE, ON, OK, BAD = ck.FACE, ck.AMBER, ck.GREEN, ck.RED
 FONT = ck.FONT
 
-AXIS_LABELS = {"Aucun": "Aucun", "LX": "Stick gauche ↔", "LY": "Stick gauche ↕",
-               "RX": "Stick droit ↔", "RY": "Stick droit ↕"}
-TRIGGER_LABELS = {"Aucun": "Aucun", "RT": "RT", "LT": "LT",
-                  "LX+": "Stick gauche →", "LX-": "Stick gauche ←",
-                  "LY+": "Stick gauche ↑", "LY-": "Stick gauche ↓",
-                  "RX+": "Stick droit →", "RX-": "Stick droit ←",
-                  "RY+": "Stick droit ↑", "RY-": "Stick droit ↓"}
-MOVE_LABELS = {"joy_x": "Joystick gauche / droite", "joy_y": "Joystick haut / bas",
-               "roulis": "Roulis (pencher)", "tangage": "Tangage (pointer)",
-               "lacet": "Lacet (tourner)"}
-SHORT = {"joy_x": "joystick", "joy_y": "joystick", "roulis": "roulis", "tangage": "tangage",
-         "lacet": "lacet"}
-# (clé, libellé, réglage de destination, mouvement, signe)
-GESTURES = [("joy_x-", "Joystick gauche", "axe_joy_x"), ("joy_x+", "Joystick droite", "axe_joy_x"),
-            ("joy_y+", "Joystick haut", "axe_joy_y"), ("joy_y-", "Joystick bas", "axe_joy_y"),
-            ("roulis-", "Pencher à gauche", "axe_roulis"),
-            ("roulis+", "Pencher à droite", "axe_roulis"),
-            ("tangage+", "Pointer en haut", "axe_tangage"),
-            ("tangage-", "Pointer en bas", "axe_tangage"),
-            ("lacet-", "Tourner à gauche", "axe_lacet"), ("lacet+", "Tourner à droite", "axe_lacet"),
-            ("tirer", "Gâchette tirée", "gachette_tiree"),
-            ("pousser", "Gâchette poussée", "gachette_poussee"),
-            ("photo", "Bouton photo / vidéo", "btn_photo"), ("mode", "Bouton mode", "btn_mode"),
-            ("verrou", "Bouton verrouillage", "btn_verrou"),
-            ("molette", "Appui molette", "btn_molette"),
-            ("cran+", "Molette sens +", "molette_haut"), ("cran-", "Molette sens −", "molette_bas")]
+TARGET_LABELS = {"Aucun": "Aucune", "LX-": "Stick gauche ←", "LX+": "Stick gauche →",
+                 "LY-": "Stick gauche ↓", "LY+": "Stick gauche ↑",
+                 "RX-": "Stick droit ←", "RX+": "Stick droit →",
+                 "RY-": "Stick droit ↓", "RY+": "Stick droit ↑",
+                 "LT": "Gâchette LT", "RT": "Gâchette RT",
+                 **{b: f"Bouton {b}" for b in reglages.BUTTONS},
+                 "Haut": "Croix ↑", "Bas": "Croix ↓", "Gauche": "Croix ←", "Droite": "Croix →"}
+SHORT_TARGETS = {k: v.replace("Stick gauche", "G").replace("Stick droit", "D")
+                 .replace("Gâchette ", "").replace("Bouton ", "") for k, v in TARGET_LABELS.items()}
+# entrées analogiques : libellé, puis clés des deux directions
+ANALOG = [("Joystick  ← →", "joy_x-", "joy_x+"), ("Joystick  ↓ ↑", "joy_y-", "joy_y+"),
+          ("Roulis (pencher)  ← →", "roulis-", "roulis+"),
+          ("Tangage (pointer)  ↓ ↑", "tangage-", "tangage+"),
+          ("Lacet (tourner)  ← →", "lacet-", "lacet+"),
+          ("Gâchette  tirer | pousser", "tirer", "pousser")]
+DIGITAL = [("photo", "Bouton photo / vidéo"), ("mode", "Bouton mode"),
+           ("verrou", "Bouton verrouillage"), ("molette", "Appui molette"),
+           ("cran+", "Molette sens +"), ("cran-", "Molette sens −")]
+GESTURES = [("joy_x-", "Joystick gauche"), ("joy_x+", "Joystick droite"),
+            ("joy_y+", "Joystick haut"), ("joy_y-", "Joystick bas"),
+            ("roulis-", "Pencher à gauche"), ("roulis+", "Pencher à droite"),
+            ("tangage+", "Pointer en haut"), ("tangage-", "Pointer en bas"),
+            ("lacet-", "Tourner à gauche"), ("lacet+", "Tourner à droite"),
+            ("tirer", "Gâchette tirée"), ("pousser", "Gâchette poussée"), *DIGITAL]
+INPUT_NAMES = {"joy_x": "joystick", "joy_y": "joystick", "tirer": "gâchette",
+               "pousser": "gâchette", "photo": "photo", "mode": "mode", "verrou": "verrou",
+               "molette": "molette", "cran": "molette"}
+
+
+def feeding(cfg, axis):
+    """Noms des entrées réglées sur un axe de stick."""
+    names = [k.rstrip("+-") for k in reglages.SOURCES if cfg[k] in (axis + "-", axis + "+")]
+    return list(dict.fromkeys(INPUT_NAMES.get(n, n) for n in names))
 
 
 def read_xinput(dll, index):
     """({LX, LY, RX, RY, LT, RT}, boutons) tel que Windows le voit, ou None."""
-    buf = (ctypes.c_ubyte * 16)()
-    if dll.XInputGetState(index, buf):
+    buf = (ctypes.c_ubyte * 20)()
+    if dll[100](index, buf):  # XInputGetStateEx : comme XInputGetState, avec le bouton Guide
         return None
-    _, mask, lt, rt, *sticks = struct.unpack("<IHBBhhhh", bytes(buf))
+    _, mask, lt, rt, *sticks = struct.unpack("<IHBBhhhh", bytes(buf[:16]))
     axes = dict(zip(("LX", "LY", "RX", "RY"), (max(-1.0, v / 32767) for v in sticks)))
     return {**axes, "LT": lt / 255, "RT": rt / 255}, mask
 
 
 def confirmed(axes, mask, st):
-    """Gestes faits à fond ET reçus par Windows sur la commande réglée."""
-    cfg, done = st.cfg, set()
-    for name, v in st.moves().items():
-        target = cfg["axe_" + name]
-        wanted = -v if cfg["inv_" + name] else v
-        if target != "Aucun" and abs(v) > 0.9 and axes[target] * wanted > 0.5:
-            done.add(name + ("+" if v > 0 else "-"))
-    for key, setting, v in (("tirer", "gachette_tiree", -st.trigger),
-                            ("pousser", "gachette_poussee", st.trigger)):
-        target = cfg[setting]
-        if target != "Aucun" and v > 0.9:
-            if axes[target[:2]] * (-1 if target.endswith("-") else 1) > 0.5:
-                done.add(key)
-    digital = [(name, "btn_" + name, st.buttons & bit) for name, bit in
-               (("photo", 0x08), ("mode", 0x04), ("verrou", 0x02), ("molette", 0x10))]
-    digital += [("cran+", "molette_haut", st.pulse > 0), ("cran-", "molette_bas", st.pulse < 0)]
-    done |= {key for key, setting, active in digital
-             if active and mask & reglages.BUTTONS[cfg[setting]]}
+    """Entrées actionnées à fond ET reçues par Windows sur la sortie réglée."""
+    done = set()
+    for key, v in st.sources().items():
+        target = st.cfg[key]
+        if v <= 0.9 or target == reglages.NONE:
+            continue
+        if target in reglages.BUTTONS:
+            received = mask & reglages.BUTTONS[target]
+        else:
+            received = axes[target[:2]] * (-1 if target.endswith("-") else 1) > 0.5
+        if received:
+            done.add(key)
     return done
 
 
@@ -132,7 +133,7 @@ class Monitor(tk.Canvas):
     W, H = 980, 570
     HORIZON, COMPASS = (160, 150), (460, 150)
     LAMPS = ("A", "B", "X", "Y", "LB", "RB", "L3", "R3", "Back", "Start",
-             "Haut", "Bas", "Gauche", "Droite")
+             "Guide", "", "Haut", "Bas", "Gauche", "Droite")
 
     def __init__(self, parent, cfg):
         super().__init__(parent, width=self.W, height=self.H, bg=BG, highlightthickness=0)
@@ -184,10 +185,7 @@ class Monitor(tk.Canvas):
         self.text(x0, 512, f"X {x:+.2f}", 10)
         self.text(x0 + n, 512, f"Y {y:+.2f}", 10, anchor="e")
         for i, (axis, arrow) in enumerate(zip(axes, "↔↕")):
-            src = [SHORT[m] for m in MOVE_LABELS if self.cfg["axe_" + m] == axis]
-            src += [s for k, s in (("gachette_tiree", "gâch. tirée"),
-                                   ("gachette_poussee", "gâch. poussée"))
-                    if self.cfg[k][:2] == axis]
+            src = feeding(self.cfg, axis)
             self.text(x0 + n / 2, 528 + i * 14, f"{arrow} {' + '.join(src) or 'rien'}"[:30], 8,
                       DIM, "center")
 
@@ -199,9 +197,9 @@ class Monitor(tk.Canvas):
         self.text(x + 11, 512, f"{value * 100:.0f}", 10, anchor="center")
 
     def lamp(self, x, y, on, label):
-        self.create_rectangle(x, y, x + 52, y + 26, fill=OK if on else FACE,
+        self.create_rectangle(x, y, x + 52, y + 24, fill=OK if on else FACE,
                               outline=OK if on else LINE, tags="live")
-        self.text(x + 26, y + 13, label, 10, FACE if on else DIM, "center")
+        self.text(x + 26, y + 12, label, 10, FACE if on else DIM, "center")
 
     def instruments(self, st):
         """Ne redessine un instrument que si son angle a bougé visiblement."""
@@ -237,22 +235,23 @@ class Monitor(tk.Canvas):
         self.tape(258, axes["RT"])
         arrows = {"Haut": "▲", "Bas": "▼", "Gauche": "◀", "Droite": "▶"}
         for i, name in enumerate(self.LAMPS):
-            self.lamp(482 + i % 2 * 56, 326 + i // 2 * 31, mask & reglages.BUTTONS[name],
-                      arrows.get(name, name.upper()))
+            if name:
+                self.lamp(482 + i % 2 * 56, 322 + i // 2 * 28, mask & reglages.BUTTONS[name],
+                          arrows.get(name, name.upper()))
 
-        used = [g for g in GESTURES if self.cfg[g[2]] != "Aucun"]
+        used = [g for g in GESTURES if self.cfg[g[0]] != reglages.NONE]
         count = sum(g[0] in self.done for g in used)
         self.text(644, 36, "CHECKLIST", 13)
         self.text(936, 36, f"{count} / {len(used)}", 13, OK if count == len(used) else ON, "e")
         self.create_line(644, 54, 936, 54, fill=LINE, tags="live")
-        for i, (key, label, setting) in enumerate(GESTURES):
-            y, value = 74 + i * 26, self.cfg[setting]
-            unused, ok = value == "Aucun", key in self.done
+        for i, (key, label) in enumerate(GESTURES):
+            y, value = 74 + i * 26, self.cfg[key]
+            unused, ok = value == reglages.NONE, key in self.done
             color = LINE if unused else TEXT if ok else DIM
             self.create_rectangle(644, y - 6, 656, y + 6, fill=OK if ok and not unused else FACE,
                                   outline=OK if ok and not unused else LINE, tags="live")
             self.text(668, y, label, 11, color)
-            self.text(936, y, "non utilisé" if unused else value.rstrip("+-").upper(), 10, color,
+            self.text(936, y, "non utilisé" if unused else SHORT_TARGETS[value], 10, color,
                       "e")
 
 
@@ -267,49 +266,56 @@ class Settings(tk.Frame):
         left.pack(side="left", fill="both", expand=True, padx=(20, 10), pady=14)
         right.pack(side="left", fill="both", expand=True, padx=(10, 20), pady=14)
 
-        box = self.section(left, "Mouvements")
-        for i, (name, label) in enumerate(MOVE_LABELS.items()):
+        box = self.section(left, "Entrées analogiques", "Chaque direction peut commander "
+                           "n'importe quel stick, gâchette ou bouton.")
+        for i, (label, neg, pos) in enumerate(ANALOG):
             self.label(box, label, i)
-            self.combo(box, "axe_" + name, AXIS_LABELS, i)
-            self.check(box, "inv_" + name, "Inverser", i)
-        box = self.section(left, "Gâchette et boutons")
-        rows = [("gachette_tiree", "Gâchette tirée", TRIGGER_LABELS),
-                ("gachette_poussee", "Gâchette poussée", TRIGGER_LABELS)]
-        rows += [(k, label, {b: b for b in reglages.BUTTONS}) for k, label in (
-            ("btn_photo", "Bouton photo / vidéo"), ("btn_mode", "Bouton mode"),
-            ("btn_verrou", "Bouton verrouillage"), ("btn_molette", "Appui molette"),
-            ("molette_haut", "Molette sens +"), ("molette_bas", "Molette sens −"))]
-        for i, (key, label, names) in enumerate(rows):
+            self.combo(box, neg, i, 1)
+            self.combo(box, pos, i, 2)
+            tk.Button(box, text="⇄", command=lambda a=neg, b=pos: self.swap(a, b), bg=LINE,
+                      fg=TEXT, relief="flat", font=(FONT, 9), padx=5, pady=0).grid(
+                          row=i, column=3, padx=(4, 0))
+        box = self.section(left, "Boutons et molette")
+        for i, (key, label) in enumerate(DIGITAL):
             self.label(box, label, i)
-            self.combo(box, key, names, i)
-
-        box = self.section(right, "Sensibilité")
-        for i, (key, label, unit) in enumerate((
-                ("angle_roulis", "Roulis : angle pour le maximum", "°"),
-                ("angle_tangage", "Tangage : angle pour le maximum", "°"),
-                ("angle_lacet", "Lacet : angle pour le maximum", "°"),
-                ("courbe_inclinaison", "Inclinaison : douceur au centre", " %"),
-                ("courbe_joystick", "Joystick : douceur au centre", " %"),
-                ("mort_inclinaison", "Inclinaison : zone morte", "°"),
-                ("mort_joystick", "Joystick : zone morte", " %"),
-                ("mort_gachette", "Gâchette : zone morte", " %"))):
-            self.slider(box, key, label, unit, i)
-        box = self.section(right, "Recentrage et prise en main")
-        self.slider(box, "recentrage", "Appui molette pour recentrer", " s", 0, 0.5)
-        self.slider(box, "montage", "Angle de la poignée", "°", 1)
-        box = self.section(right, "Programme")
+            self.combo(box, key, i, 1)
+        box = self.section(left, "Programme")
         self.startup = tk.BooleanVar(value=startup_enabled())
         self.checkbox(box, "Lancer au démarrage de Windows (réduit)", self.startup,
                       self.toggle_startup).grid(row=0, column=0, sticky="w")
         tk.Button(box, text="Réglages par défaut", command=self.reset, bg=LINE, fg=TEXT,
-                  relief="flat", font=(FONT, 10), padx=10).grid(row=1, column=0, sticky="w",
-                                                                pady=(6, 0))
+                  relief="flat", font=(FONT, 10), padx=10).grid(row=0, column=1, sticky="e")
 
-    def section(self, parent, title):
+        box = self.section(right, "Sensibilité de l'inclinaison",
+                           "De combien bouger la manette pour pousser le stick à fond.\n"
+                           "Petit angle : très sensible. Grand angle : plus précis.")
+        for i, (key, label) in enumerate((("angle_roulis", "Pencher (roulis) : à fond à"),
+                                          ("angle_tangage", "Pointer (tangage) : à fond à"),
+                                          ("angle_lacet", "Tourner (lacet) : à fond à"))):
+            self.slider(box, key, label, "°", i)
+        box = self.section(right, "Réponse",
+                           "Zone morte : petits mouvements ignorés autour du centre.\n"
+                           "Douceur : gestes plus fins près du centre, 0 % = réponse directe.")
+        for i, (key, label, unit) in enumerate((
+                ("mort_inclinaison", "Zone morte de l'inclinaison", "°"),
+                ("mort_joystick", "Zone morte du joystick", " %"),
+                ("mort_gachette", "Zone morte de la gâchette", " %"),
+                ("courbe_inclinaison", "Douceur de l'inclinaison", " %"),
+                ("courbe_joystick", "Douceur du joystick", " %"),
+                ("seuil_bouton", "Mouvement réglé sur un bouton : appui à", " %"))):
+            self.slider(box, key, label, unit, i)
+        box = self.section(right, "Position de repos")
+        self.slider(box, "recentrage", "Recentrer : maintenir la molette", " s", 0, 0.5)
+        self.slider(box, "montage", "Angle de la poignée", "°", 1)
+
+    def section(self, parent, title, hint=None):
         outer = tk.Frame(parent, bg=PANEL)
         outer.pack(fill="x", pady=(0, 12))
         tk.Label(outer, text=title, bg=PANEL, fg=TEXT, font=(FONT, 12, "bold")).pack(
-            anchor="w", padx=16, pady=(8, 2))
+            anchor="w", padx=16, pady=(6, 1))
+        if hint:
+            tk.Label(outer, text=hint, bg=PANEL, fg=DIM, font=(FONT, 9), justify="left").pack(
+                anchor="w", padx=16, pady=(0, 3))
         box = tk.Frame(outer, bg=PANEL)
         box.pack(fill="x", padx=16, pady=(0, 10))
         box.columnconfigure(0, weight=1)
@@ -324,19 +330,26 @@ class Settings(tk.Frame):
                               selectcolor=FACE, activebackground=PANEL, activeforeground=TEXT,
                               font=(FONT, 10), bd=0, highlightthickness=0)
 
-    def combo(self, box, key, names, row):
-        back = {label: value for value, label in names.items()}
-        w = ttk.Combobox(box, values=list(back), state="readonly", width=17, font=(FONT, 10))
-        w.grid(row=row, column=1, padx=8, pady=2)
+    def combo(self, box, key, row, column):
+        back = {label: value for value, label in TARGET_LABELS.items()}
+        w = ttk.Combobox(box, values=list(back), state="readonly", width=13, font=(FONT, 10),
+                         height=len(back))
+        w.grid(row=row, column=column, padx=(4, 0), pady=2)
         w.bind("<<ComboboxSelected>>", lambda e: (self.set(key, back[w.get()]),
                                                   w.selection_clear()))
         w.bind("<MouseWheel>", lambda e: "break")  # evite un changement en faisant defiler
-        self.refresh(lambda: w.set(names[self.cfg[key]]))
+        self.refresh(lambda: w.set(TARGET_LABELS[self.cfg[key]]))
 
-    def check(self, box, key, text, row):
-        var = tk.BooleanVar()
-        self.checkbox(box, text, var, lambda: self.set(key, var.get())).grid(row=row, column=2)
-        self.refresh(lambda: var.set(self.cfg[key]))
+    def swap(self, a, b):
+        """Inverse les deux directions d'une entrée."""
+        va, vb = self.cfg[a], self.cfg[b]
+        self.set(a, vb)
+        self.set(b, va)
+        self.show_all()
+
+    def show_all(self):
+        for fn in self.refreshers:
+            fn()
 
     def slider(self, box, key, text, unit, row, step=1):
         self.label(box, text, row)
@@ -386,8 +399,7 @@ class Settings(tk.Frame):
         if messagebox.askyesno(APP, "Remettre tous les réglages par défaut ?"):
             for key, value in reglages.DEFAULTS.items():
                 self.set(key, value)
-            for fn in self.refreshers:
-                fn()
+            self.show_all()
 
     def toggle_startup(self):
         try:
@@ -457,7 +469,7 @@ class App:
             self.root.option_add(f"*TCombobox*Listbox.{opt}", color)
 
     def setting_changed(self, key):
-        if reglages.choices(key) or key.startswith("inv_"):
+        if key in reglages.SOURCES:
             self.monitor.done.clear()  # l'affectation a change : a reverifier
 
     def install(self):

@@ -49,7 +49,8 @@ démarrage de Windows* des réglages évite d'avoir à y penser.
 | Photo-vidéo, mode, verrouillage, appui molette | A, B, X, Y |
 | Molette | Croix haut / bas |
 
-Tout est modifiable dans l'onglet *Réglages*. **Appui d'une seconde sur la molette : recentre
+Dans l'onglet *Réglages*, chaque direction de chaque entrée (joystick, roulis, tangage, lacet,
+gâchette) et chaque bouton peut commander n'importe quelle sortie Xbox : stick, gâchette ou bouton. **Appui d'une seconde sur la molette : recentre
 l'inclinaison** dans la position actuelle.
 
 ## Depuis les sources

@@ -3,25 +3,28 @@ import json
 import os
 import sys
 
-AXES = ["Aucun", "LX", "LY", "RX", "RY"]
-TRIGGERS = ["Aucun", "RT", "LT", "LX+", "LX-", "LY+", "LY-", "RX+", "RX-", "RY+", "RY-"]
-BUTTONS = {"Aucun": 0, "A": 0x1000, "B": 0x2000, "X": 0x4000, "Y": 0x8000,
+# Sorties Xbox. Un axe se choisit par direction : "LX-" = stick gauche vers la gauche.
+AXES = ["LX-", "LX+", "LY-", "LY+", "RX-", "RX+", "RY-", "RY+", "LT", "RT"]
+BUTTONS = {"A": 0x1000, "B": 0x2000, "X": 0x4000, "Y": 0x8000,
            "LB": 0x0100, "RB": 0x0200, "L3": 0x0040, "R3": 0x0080,
-           "Start": 0x0010, "Back": 0x0020,
+           "Start": 0x0010, "Back": 0x0020, "Guide": 0x0400,
            "Haut": 0x0001, "Bas": 0x0002, "Gauche": 0x0004, "Droite": 0x0008}
+NONE = "Aucun"
+TARGETS = [NONE, *AXES, *BUTTONS]
 
+# Entree de la RC Motion 3 -> sortie par defaut. Plusieurs entrees peuvent viser la meme sortie.
+SOURCES = {
+    "joy_x-": "LX-", "joy_x+": "LX+", "joy_y-": "LY-", "joy_y+": "LY+",
+    "roulis-": "RX-", "roulis+": "RX+", "tangage-": "RY-", "tangage+": "RY+",
+    "lacet-": "LX-", "lacet+": "LX+", "tirer": "RT", "pousser": "LT",
+    "photo": "A", "mode": "B", "verrou": "X", "molette": "Y", "cran+": "Haut", "cran-": "Bas",
+}
 DEFAULTS = {
-    # destination de chaque mouvement ; plusieurs mouvements sur un meme axe s'additionnent
-    "axe_joy_x": "LX", "axe_joy_y": "LY", "axe_roulis": "RX", "axe_tangage": "RY",
-    "axe_lacet": "LX",
-    "inv_joy_x": False, "inv_joy_y": False, "inv_roulis": False, "inv_tangage": False,
-    "inv_lacet": False,
-    "gachette_tiree": "RT", "gachette_poussee": "LT",
-    "btn_photo": "A", "btn_mode": "B", "btn_verrou": "X", "btn_molette": "Y",
-    "molette_haut": "Haut", "molette_bas": "Bas",
+    **SOURCES,
     "angle_roulis": 35, "angle_tangage": 35, "angle_lacet": 35,    # degres pour la pleine echelle
     "mort_inclinaison": 3,                                         # degres
     "mort_joystick": 5, "mort_gachette": 5,                        # %
+    "seuil_bouton": 50,     # % de course a partir duquel une entree analogique presse un bouton
     "courbe_inclinaison": 0, "courbe_joystick": 0,                 # % (0 = lineaire)
     "montage": 40,          # angle entre le capteur et l'axe de rotation du poignet, degres
     "recentrage": 1.0,      # secondes d'appui sur la molette, 0 = desactive
@@ -29,29 +32,37 @@ DEFAULTS = {
 RANGES = {
     "angle_roulis": (10, 90), "angle_tangage": (10, 60), "angle_lacet": (10, 120),
     "mort_inclinaison": (0, 9), "mort_joystick": (0, 40), "mort_gachette": (0, 40),
-    "courbe_inclinaison": (0, 100), "courbe_joystick": (0, 100),
+    "seuil_bouton": (20, 90), "courbe_inclinaison": (0, 100), "courbe_joystick": (0, 100),
     "montage": (0, 60), "recentrage": (0, 3),
 }
 
 
-def choices(key):
-    if key.startswith("axe_"):
-        return AXES
-    if key.startswith("gachette_"):
-        return TRIGGERS
-    if key.startswith(("btn_", "molette_")):
-        return list(BUTTONS)
-    return None
-
-
 def valid(key, value):
-    default = DEFAULTS[key]
-    if isinstance(default, bool):
-        return isinstance(value, bool)
-    if key in RANGES:
-        lo, hi = RANGES[key]
-        return isinstance(value, (int, float)) and not isinstance(value, bool) and lo <= value <= hi
-    return value in choices(key)
+    if key in SOURCES:
+        return value in TARGETS
+    lo, hi = RANGES[key]
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and lo <= value <= hi
+
+
+def migrate(saved):
+    """Convertit un fichier des versions 0.9.0 et 0.9.1 (un axe entier + inversion par mouvement)."""
+    axes = {"joy_x": "LX", "joy_y": "LY", "roulis": "RX", "tangage": "RY", "lacet": "LX"}
+    if any(k in saved for k in SOURCES):
+        return saved
+    new = dict(saved)
+    for name, default in axes.items():
+        target, signs = saved.get("axe_" + name, default), "-+"
+        if saved.get("inv_" + name) is True:
+            signs = "+-"
+        for source, sign in zip("-+", signs):
+            new[name + source] = target if target == NONE else f"{target}{sign}"
+    for old, key in (("gachette_tiree", "tirer"), ("gachette_poussee", "pousser"),
+                     ("btn_photo", "photo"), ("btn_mode", "mode"), ("btn_verrou", "verrou"),
+                     ("btn_molette", "molette"), ("molette_haut", "cran+"),
+                     ("molette_bas", "cran-")):
+        if old in saved:
+            new[key] = saved[old]
+    return new
 
 
 def path():
@@ -68,7 +79,7 @@ def load(file=None):
     except (OSError, ValueError):
         return cfg
     if isinstance(saved, dict):
-        cfg.update({k: v for k, v in saved.items() if k in DEFAULTS and valid(k, v)})
+        cfg.update({k: v for k, v in migrate(saved).items() if k in DEFAULTS and valid(k, v)})
     return cfg
 
 
